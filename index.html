@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="騒音計">
+<title>騒音計（目安用）</title>
+<style>
+/* 配色：計器盤の紺と白。状態色（基準内・接近・超過）は別に持つ。レイアウト：スマホ1列、上から 現在値→集計→推移→設定→記録 */
+:root{
+  --bg:#eef1f5; --panel:#ffffff; --ink:#14202e; --sub:#5a6878; --line:#d3dae3;
+  --accent:#1f4e8c;
+  --ok:#1c7a5a; --warn:#b06a00; --over:#c22a2a;
+  --ok-bg:#e3f3ec; --warn-bg:#fbefd9; --over-bg:#fbe3e1;
+  --num:ui-rounded,"SF Pro Rounded",-apple-system,"Hiragino Sans","Yu Gothic UI","Segoe UI",sans-serif;
+  --body:-apple-system,"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0f151d; --panel:#18212c; --ink:#e8edf3; --sub:#9aa8b8; --line:#2c3948;
+    --accent:#7fb0ee;
+    --ok:#56c79c; --warn:#f0b04a; --over:#ff7b72;
+    --ok-bg:#15332a; --warn-bg:#3a2c10; --over-bg:#461b1a;
+    color-scheme:dark;
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.6;-webkit-text-size-adjust:100%}
+main{max-width:520px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:20px;margin:0;font-weight:700}
+h2{font-size:14px;margin:0 0 8px;color:var(--sub);font-weight:600}
+.chip{font-size:12px;padding:2px 10px;border-radius:999px;border:1px solid var(--line);color:var(--sub);background:var(--panel);white-space:nowrap}
+.chip.caution{color:var(--warn);border-color:var(--warn)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+
+/* 現在値 */
+.now{border-width:2px;transition:background-color .15s,border-color .15s}
+.now .label{font-size:13px;color:var(--sub)}
+.readout{display:flex;align-items:baseline;justify-content:center;gap:8px;margin:2px 0 6px}
+.readout .val{font-family:var(--num);font-size:92px;line-height:1;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-1px}
+.readout .unit{font-size:22px;color:var(--sub);font-weight:600}
+.state{display:inline-block;font-size:14px;font-weight:700;padding:3px 14px;border-radius:999px;background:var(--bg);color:var(--sub)}
+.statewrap{text-align:center}
+body[data-state="ok"] .now{border-color:var(--ok)}
+body[data-state="ok"] .state{background:var(--ok-bg);color:var(--ok)}
+body[data-state="warn"] .now{border-color:var(--warn);background:var(--warn-bg)}
+body[data-state="warn"] .state{background:var(--warn);color:var(--panel)}
+body[data-state="over"] .now{border-color:var(--over);background:var(--over-bg)}
+body[data-state="over"] .state{background:var(--over);color:var(--panel)}
+body[data-state="over"] .readout .val{color:var(--over)}
+.bar{position:relative;height:14px;border-radius:7px;background:var(--bg);border:1px solid var(--line);margin-top:12px;overflow:hidden}
+.bar .fill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--ok)}
+body[data-state="warn"] .bar .fill{background:var(--warn)}
+body[data-state="over"] .bar .fill{background:var(--over)}
+.bar .tick{position:absolute;top:0;bottom:0;width:2px;background:var(--ink)}
+.scale{display:flex;justify-content:space-between;font-size:11px;color:var(--sub);font-variant-numeric:tabular-nums;margin-top:2px}
+
+/* 集計 */
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 8px;text-align:center;min-width:0}
+.stat .k{font-size:12px;color:var(--sub);line-height:1.3}
+.stat .v{font-family:var(--num);font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.3}
+.stat .n{font-size:11px;color:var(--sub);line-height:1.3}
+.meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--sub);font-variant-numeric:tabular-nums}
+
+canvas{display:block;width:100%;height:160px}
+
+/* 操作 */
+.actions{display:grid;grid-template-columns:2fr 1fr;gap:10px}
+button{font:inherit;color:inherit;border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:12px 10px;min-height:48px;font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:active{transform:translateY(1px)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--panel)}
+button.primary.running{background:var(--panel);color:var(--over);border-color:var(--over)}
+button.small{min-height:40px;padding:6px 10px;font-weight:600;font-size:14px}
+.msg{display:none;border:1px solid var(--over);background:var(--over-bg);color:var(--ink);border-radius:12px;padding:10px 14px;font-size:14px}
+.msg.show{display:block}
+
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 0}
+.row + .row{border-top:1px solid var(--line)}
+.row label,.row .lab{font-weight:600}
+.row .hint{flex-basis:100%;font-size:13px;color:var(--sub);margin-top:-4px}
+input[type=number]{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;width:92px;text-align:right;font-variant-numeric:tabular-nums}
+.stepper{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.stepper output{min-width:64px;text-align:center;font-family:var(--num);font-weight:700;font-size:18px;font-variant-numeric:tabular-nums}
+
+.loghead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
+.loghead h2{margin:0}
+.logwrap{max-height:240px;overflow:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}
+th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{font-size:12px;color:var(--sub);font-weight:600;position:sticky;top:0;background:var(--panel)}
+.empty{color:var(--sub);font-size:14px;padding:8px 0}
+textarea{display:none;width:100%;height:120px;margin-top:8px;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px}
+textarea.show{display:block}
+
+.notes{font-size:13px;color:var(--sub)}
+.notes ul{margin:4px 0 0;padding-left:1.2em}
+.notes li{margin:2px 0}
+@media (max-width:380px){.readout .val{font-size:76px}.stat .v{font-size:24px}}
+@media (prefers-reduced-motion:reduce){.now{transition:none}}
+</style>
+</head>
+<body data-state="idle">
+<main>
+  <header>
+    <h1>騒音計（目安用）</h1>
+    <span class="chip caution" id="calChip">未校正</span>
+  </header>
+
+  <div class="msg" id="msg" role="alert"></div>
+
+  <section class="panel now" aria-live="off">
+    <div class="label">現在の騒音レベル　L<sub>A</sub>（A特性・FAST）</div>
+    <div class="readout"><span class="val" id="now">--.-</span><span class="unit">dB</span></div>
+    <div class="statewrap"><span class="state" id="state">測定前</span></div>
+    <div class="bar" aria-hidden="true"><div class="fill" id="fill"></div><div class="tick" id="tick"></div></div>
+    <div class="scale" aria-hidden="true"><span>30</span><span>50</span><span>70</span><span>90</span><span>110</span></div>
+  </section>
+
+  <section class="stats" aria-label="集計">
+    <div class="stat"><div class="k">等価騒音レベル</div><div class="v" id="leq">--.-</div><div class="n">L<sub>Aeq</sub></div></div>
+    <div class="stat"><div class="k">最大値</div><div class="v" id="lmax">--.-</div><div class="n">L<sub>Amax</sub></div></div>
+    <div class="stat"><div class="k">90%レンジ上端値</div><div class="v" id="l5">--.-</div><div class="n">L<sub>A5</sub></div></div>
+  </section>
+  <div class="meta"><span>測定時間 <b id="elapsed">0:00</b></span><span>基準値を超えた時間 <b id="overTime">0秒</b></span></div>
+
+  <section class="panel">
+    <h2>直近60秒の推移（dB）</h2>
+    <canvas id="chart" width="600" height="320" aria-label="直近60秒の騒音レベルの推移"></canvas>
+  </section>
+
+  <div class="actions">
+    <button class="primary" id="startBtn" type="button">測定を始める</button>
+    <button id="resetBtn" type="button">リセット</button>
+  </div>
+
+  <section class="panel">
+    <h2>設定</h2>
+    <div class="row">
+      <label for="thr">基準値（dB）</label>
+      <input id="thr" type="number" inputmode="decimal" min="30" max="120" step="1" value="85">
+      <div class="hint">この値を超えると表示が赤になります。5dB手前から黄色になります。</div>
+    </div>
+    <div class="row">
+      <span class="lab">校正値（dB）</span>
+      <div class="stepper">
+        <button class="small" type="button" data-step="-1" aria-label="校正値を1下げる">−1</button>
+        <button class="small" type="button" data-step="-0.1" aria-label="校正値を0.1下げる">−0.1</button>
+        <output id="calOut">100.0</output>
+        <button class="small" type="button" data-step="0.1" aria-label="校正値を0.1上げる">＋0.1</button>
+        <button class="small" type="button" data-step="1" aria-label="校正値を1上げる">＋1</button>
+      </div>
+      <div class="hint">正規の騒音計と並べて同じ音を測り、表示が同じになるまで＋−で合わせます。合わせた値はこの端末に残ります。</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="loghead">
+      <h2>1分ごとの記録</h2>
+      <button class="small" id="copyBtn" type="button">記録をコピー</button>
+    </div>
+    <div class="logwrap">
+      <table>
+        <thead><tr><th>時刻</th><th>L<sub>Aeq</sub></th><th>L<sub>Amax</sub></th></tr></thead>
+        <tbody id="logBody"></tbody>
+      </table>
+      <div class="empty" id="logEmpty">測定を始めると、1分ごとに1行ずつ追加されます。</div>
+    </div>
+    <textarea id="copyArea" readonly aria-label="記録（コピー用）"></textarea>
+  </section>
+
+  <section class="notes">
+    <ul>
+      <li>この騒音計は目安用です。提出や証明には、検定に合格した騒音計を使ってください。</li>
+      <li>校正する前の数字は、端末によって大きくずれます。</li>
+      <li>マイクの穴をふさがないように持ち、風が強い日は風よけを付けてください。</li>
+      <li>画面を閉じたり別のアプリに切り替えたりすると、測定は止まります。</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+/* ---- 音の計算（マイクの信号 → A特性 → FAST → 100msごとに通知） ---- */
+const WORKLET_SRC = `
+class NoiseMeter extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    const fs = sampleRate;
+    // 1次の区間を並べてA特性を作る（[b0, b1, a1, x1, y1]）。折れ点は 20.6 / 107.7 / 737.9 / 12194 Hz
+    const sec = (f, highpass) => {
+      const k = Math.tan(Math.PI * f / fs);
+      return highpass ? [1/(1+k), -1/(1+k), -(1-k)/(1+k), 0, 0]
+                      : [k/(1+k),  k/(1+k), -(1-k)/(1+k), 0, 0];
+    };
+    this.sec = [sec(20.598997, true), sec(20.598997, true), sec(107.65265, true), sec(737.86223, true)];
+    if (12194.217 < fs * 0.45) this.sec.push(sec(12194.217, false), sec(12194.217, false));
+    // 1kHzで0dBになるように全体の倍率を決める
+    const w = 2 * Math.PI * 1000 / fs;
+    let g = 1;
+    for (const s of this.sec) {
+      const nr = s[0] + s[1] * Math.cos(w), ni = -s[1] * Math.sin(w);
+      const dr = 1 + s[2] * Math.cos(w),   di = -s[2] * Math.sin(w);
+      g *= Math.hypot(nr, ni) / Math.hypot(dr, di);
+    }
+    this.gain = 1 / g;
+    this.aF = 1 - Math.exp(-1 / (fs * 0.125)); // FAST：時定数0.125秒
+    this.every = Math.round(fs / 10);
+    this.fast = 0; this.fmax = 0; this.sum = 0; this.n = 0; this.peak = 0;
+  }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (!ch) return true;
+    const S = this.sec, L = S.length;
+    for (let i = 0; i < ch.length; i++) {
+      let x = ch[i];
+      const ax = x < 0 ? -x : x;
+      if (ax > this.peak) this.peak = ax;
+      for (let j = 0; j < L; j++) {
+        const s = S[j];
+        const y = s[0] * x + s[1] * s[3] - s[2] * s[4];
+        s[3] = x; s[4] = y; x = y;
+      }
+      x *= this.gain;
+      const sq = x * x;
+      this.fast += (sq - this.fast) * this.aF;
+      if (this.fast > this.fmax) this.fmax = this.fast;
+      this.sum += sq;
+      if (++this.n >= this.every) {
+        this.port.postMessage({ fast: this.fast, fmax: this.fmax, sum: this.sum, n: this.n, peak: this.peak, fs: sampleRate });
+        this.fmax = 0; this.sum = 0; this.n = 0; this.peak = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('noise-meter', NoiseMeter);
+`;
+function makeWorkletURL() {
+  return URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
+}
+
+/* ---- 画面 ---- */
+const $ = id => document.getElementById(id);
+const LO = 30, HI = 110;            // バーとグラフの表示範囲（dB）
+const HIST_OFFSET = 140;            // 度数表は校正前の値（-140〜0dB）を0.1dB刻みで持つ
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+};
+
+let cal = parseFloat(store.get('souon.cal', '100')); if (!isFinite(cal)) cal = 100;
+let calSet = store.get('souon.calSet', '0') === '1';
+let thr = parseFloat(store.get('souon.thr', '85')); if (!isFinite(thr)) thr = 85;
+
+let ctx = null, stream = null, node = null, wakeLock = null, running = false;
+let totSum, totN, maxMs, hist, histCount, overSec, mSum, mN, mMax, tick;
+let lastFast = null;
+const trace = [];                   // 直近60秒（100msごと、校正前dB）
+const logRows = [];                 // {t, leq, lmax}（校正前dB）
+let dirty = true;
+
+const toDb = ms => 10 * Math.log10(ms + 1e-20);
+const fmt = v => (isFinite(v) ? v.toFixed(1) : '--.-');
+
+function resetStats() {
+  totSum = 0; totN = 0; maxMs = 0; overSec = 0;
+  hist = new Int32Array(1401); histCount = 0;
+  mSum = 0; mN = 0; mMax = 0; tick = 0;
+  trace.length = 0; logRows.length = 0;
+  renderLog(); renderStats(); dirty = true;
+}
+
+function onData(d) {
+  const sec = d.n / d.fs;
+  const fastDb = toDb(d.fast);
+  lastFast = fastDb;
+  totSum += d.sum; totN += d.n;
+  if (d.fmax > maxMs) maxMs = d.fmax;
+  const idx = Math.max(0, Math.min(1400, Math.round((fastDb + HIST_OFFSET) * 10)));
+  hist[idx]++; histCount++;
+  if (fastDb + cal > thr) overSec += sec;
+  trace.push(fastDb); if (trace.length > 600) trace.shift();
+  mSum += d.sum; mN += d.n; if (d.fmax > mMax) mMax = d.fmax;
+  if (mN >= 60 * d.fs) {
+    logRows.push({ t: new Date(), leq: toDb(mSum / mN), lmax: toDb(mMax) });
+    if (logRows.length > 240) logRows.shift();
+    mSum = 0; mN = 0; mMax = 0;
+    renderLog();
+  }
+  $('elapsed').dataset.sec = totN / d.fs;
+  if (++tick % 2 === 0) renderNow();
+  if (tick % 5 === 0) renderStats();
+  dirty = true;
+}
+
+function l5Db() {
+  if (!histCount) return NaN;
+  const target = histCount * 0.05;
+  let c = 0;
+  for (let i = 1400; i >= 0; i--) { c += hist[i]; if (c >= target) return i / 10 - HIST_OFFSET; }
+  return NaN;
+}
+
+function renderNow() {
+  const v = lastFast === null ? NaN : lastFast + cal;
+  $('now').textContent = fmt(v);
+  let st = 'idle', label = running ? '測定中' : '測定前';
+  if (isFinite(v) && running) {
+    if (v > thr) { st = 'over'; label = '基準値を超えています'; }
+    else if (v > thr - 5) { st = 'warn'; label = '基準値に近づいています'; }
+    else { st = 'ok'; label = '基準値以内'; }
+  } else if (!running && lastFast !== null) { label = '停止中'; }
+  document.body.dataset.state = st;
+  $('state').textContent = label;
+  const p = isFinite(v) ? Math.max(0, Math.min(1, (v - LO) / (HI - LO))) : 0;
+  $('fill').style.width = (p * 100) + '%';
+  $('tick').style.left = 'calc(' + (Math.max(0, Math.min(1, (thr - LO) / (HI - LO))) * 100) + '% - 1px)';
+}
+
+function renderStats() {
+  $('leq').textContent = fmt(totN ? toDb(totSum / totN) + cal : NaN);
+  $('lmax').textContent = fmt(maxMs ? toDb(maxMs) + cal : NaN);
+  $('l5').textContent = fmt(l5Db() + cal);
+  const s = Math.floor(parseFloat($('elapsed').dataset.sec || '0'));
+  $('elapsed').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  const o = Math.round(overSec);
+  $('overTime').textContent = o >= 60 ? Math.floor(o / 60) + '分' + (o % 60) + '秒' : o + '秒';
+}
+
+function renderLog() {
+  const body = $('logBody');
+  body.textContent = '';
+  for (let i = logRows.length - 1; i >= 0; i--) {
+    const r = logRows[i], tr = document.createElement('tr');
+    [hhmm(r.t), fmt(r.leq + cal), fmt(r.lmax + cal)].forEach(x => { const td = document.createElement('td'); td.textContent = x; tr.appendChild(td); });
+    body.appendChild(tr);
+  }
+  $('logEmpty').style.display = logRows.length ? 'none' : 'block';
+}
+const hhmm = t => String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+
+function renderCal() {
+  $('calOut').textContent = cal.toFixed(1);
+  const chip = $('calChip');
+  chip.textContent = calSet ? '校正値 ' + cal.toFixed(1) + ' dB' : '未校正';
+  chip.classList.toggle('caution', !calSet);
+}
+
+/* ---- グラフ ---- */
+function drawChart() {
+  const cv = $('chart'), g = cv.getContext('2d');
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const css = getComputedStyle(document.documentElement);
+  const c = n => css.getPropertyValue(n).trim();
+  g.clearRect(0, 0, w, h);
+  const L = 30, R = 6, T = 8, B = 18, pw = w - L - R, ph = h - T - B;
+  const y = db => T + ph * (1 - (Math.max(LO, Math.min(HI, db)) - LO) / (HI - LO));
+  g.font = '11px -apple-system, "Hiragino Sans", sans-serif';
+  g.textBaseline = 'middle'; g.textAlign = 'right';
+  for (let db = LO; db <= HI; db += 20) {
+    g.strokeStyle = c('--line'); g.lineWidth = 1;
+    g.beginPath(); g.moveTo(L, y(db) + .5); g.lineTo(w - R, y(db) + .5); g.stroke();
+    g.fillStyle = c('--sub'); g.fillText(String(db), L - 5, y(db));
+  }
+  g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  g.fillText('60秒前', L, h - 4);
+  g.textAlign = 'right'; g.fillText('いま', w - R, h - 4);
+  // 基準値の線
+  if (thr >= LO && thr <= HI) {
+    g.strokeStyle = c('--over'); g.setLineDash([5, 4]);
+    g.beginPath(); g.moveTo(L, y(thr)); g.lineTo(w - R, y(thr)); g.stroke(); g.setLineDash([]);
+  }
+  if (trace.length > 1) {
+    const x = i => L + pw * (1 - (trace.length - 1 - i) / 599);
+    g.beginPath();
+    trace.forEach((v, i) => { const px = x(i), py = y(v + cal); i ? g.lineTo(px, py) : g.moveTo(px, py); });
+    g.strokeStyle = c('--accent'); g.lineWidth = 2; g.lineJoin = 'round'; g.stroke();
+    g.lineTo(x(trace.length - 1), T + ph); g.lineTo(x(0), T + ph); g.closePath();
+    g.globalAlpha = .12; g.fillStyle = c('--accent'); g.fill(); g.globalAlpha = 1;
+    g.beginPath(); g.arc(x(trace.length - 1), y(trace[trace.length - 1] + cal), 3.5, 0, Math.PI * 2); g.fillStyle = c('--accent'); g.fill();
+  }
+}
+(function loop() { if (dirty) { dirty = false; drawChart(); } requestAnimationFrame(loop); })();
+addEventListener('resize', () => { dirty = true; });
+
+/* ---- 測定の開始・停止 ---- */
+function showMsg(t) { const m = $('msg'); m.textContent = t; m.classList.toggle('show', !!t); }
+
+async function start() {
+  showMsg('');
+  if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showMsg('この開き方ではマイクを使えません。https:// で始まるアドレスから、Safariで開いてください。');
+    return;
+  }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC || !window.AudioWorkletNode) { showMsg('このブラウザでは動きません。iOSを新しくしてから、Safariで開いてください。'); return; }
+  try {
+    ctx = new AC();
+    await ctx.resume();
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }, video: false
+    });
+    const url = makeWorkletURL();
+    await ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    const src = ctx.createMediaStreamSource(stream);
+    node = new AudioWorkletNode(ctx, 'noise-meter', { numberOfInputs: 1, numberOfOutputs: 1 });
+    node.port.onmessage = e => onData(e.data);
+    const mute = ctx.createGain(); mute.gain.value = 0;   // 音は出さず、計算だけ回す
+    src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+    running = true;
+    setBtn();
+    keepAwake();
+  } catch (e) {
+    await stop();
+    const name = e && e.name;
+    showMsg(name === 'NotAllowedError' || name === 'SecurityError'
+      ? 'マイクが許可されていません。iPhoneの「設定」→「アプリ」→「Safari」→「マイク」を「許可」または「確認」にして、もう一度「測定を始める」を押してください。'
+      : name === 'NotFoundError' ? 'マイクが見つかりません。'
+      : 'マイクを開始できませんでした（' + (name || e) + '）。ページを開き直して、もう一度試してください。');
+  }
+}
+async function stop() {
+  running = false;
+  try { if (node) { node.port.onmessage = null; node.disconnect(); } } catch (e) {}
+  try { if (stream) stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+  try { if (ctx) await ctx.close(); } catch (e) {}
+  try { if (wakeLock) await wakeLock.release(); } catch (e) {}
+  node = null; stream = null; ctx = null; wakeLock = null;
+  setBtn(); renderNow(); renderStats();
+}
+function setBtn() {
+  const b = $('startBtn');
+  b.textContent = running ? '測定を止める' : '測定を始める';
+  b.classList.toggle('running', running);
+}
+async function keepAwake() {   // 測定中は画面を消さない（対応している端末のみ）
+  try { if (running && 'wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && running) { keepAwake(); if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); }
+});
+
+$('startBtn').addEventListener('click', () => { running ? stop() : start(); });
+$('resetBtn').addEventListener('click', () => { resetStats(); renderNow(); });
+$('thr').addEventListener('input', e => {
+  const v = parseFloat(e.target.value);
+  if (isFinite(v)) { thr = v; store.set('souon.thr', String(v)); renderNow(); dirty = true; }
+});
+document.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => {
+  cal = Math.round((cal + parseFloat(b.dataset.step)) * 10) / 10;
+  calSet = true;
+  store.set('souon.cal', String(cal)); store.set('souon.calSet', '1');
+  renderCal(); renderNow(); renderStats(); renderLog(); dirty = true;
+}));
+$('copyBtn').addEventListener('click', async () => {
+  const lines = ['時刻\tLAeq(dB)\tLAmax(dB)'].concat(logRows.map(r => hhmm(r.t) + '\t' + fmt(r.leq + cal) + '\t' + fmt(r.lmax + cal)));
+  const text = lines.join('\n');
+  const btn = $('copyBtn');
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = 'コピーしました';
+  } catch (e) {            // コピーできない場合は、選んでコピーできる欄を出す
+    const ta = $('copyArea'); ta.value = text; ta.classList.add('show'); ta.focus(); ta.select();
+    btn.textContent = '下の欄からコピー';
+  }
+  setTimeout(() => { btn.textContent = '記録をコピー'; }, 2500);
+});
+
+$('thr').value = thr;
+resetStats(); renderCal(); renderNow();
+</script>
+</body>
+</html>
